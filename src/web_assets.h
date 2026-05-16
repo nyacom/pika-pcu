@@ -91,7 +91,6 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
     </div>
 
     <section id='tab-power' class='tab-panel active'>
-      <p>Control PS-ON behavior.</p>
       <p>Current PS state: <span id='psStateEmoji'>{{PS_STATE_EMOJI}}</span> <strong id='psStateLabel'>{{PS_STATE_LABEL}}</strong></p>
       <div class='field'>
         <button id='shortClickBtn' class='save-btn' type='button'>Short press (Power ON)</button>
@@ -130,6 +129,8 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
         <label for='hostname'>Hostname (mDNS)</label>
         <input id='hostname' name='hostname' type='text' maxlength='32' pattern='[a-z0-9-]+' required>
       </div>
+      <button id='saveWifiBtn' class='save-btn'>Save and restart</button>
+      <p id='wifiSaveStatus'></p>
       <div class='field'>
         <label for='wifiTxPower'>Wi-Fi TX power (STA mode)</label>
         <select id='wifiTxPower' name='wifiTxPower'>
@@ -164,8 +165,15 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
       <button id='saveOtaBtn' class='save-btn' type='button'>Save OTA setting (restart)</button>
       <p id='otaSaveStatus'></p>
 
-      <button id='saveWifiBtn' class='save-btn'>Save and restart</button>
-      <p id='wifiSaveStatus'></p>
+      <h3 style='margin-top:1.2rem'>Firmware Update (Web OTA)</h3>
+      <p>Select a compiled <code>.bin</code> file and upload it directly from your browser.</p>
+      <div class='field'>
+        <label for='fwFile'>Firmware file (.bin)</label>
+        <input id='fwFile' name='fwFile' type='file' accept='.bin,application/octet-stream'>
+      </div>
+      <button id='uploadFwBtn' class='save-btn' type='button'>Upload firmware</button>
+      <p id='fwUploadStatus'></p>
+
     </section>
 
     <section id='tab-logs' class='tab-panel'>
@@ -207,6 +215,9 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
       const wifiTxPowerSelect = document.getElementById('wifiTxPower');
       const saveTxPowerBtn = document.getElementById('saveTxPowerBtn');
       const txPowerStatus = document.getElementById('txPowerStatus');
+      const fwFileInput = document.getElementById('fwFile');
+      const uploadFwBtn = document.getElementById('uploadFwBtn');
+      const fwUploadStatus = document.getElementById('fwUploadStatus');
       let ws;
       let retryTimer;
 
@@ -313,6 +324,46 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
           return res.json().then(function(json) {
             return { ok: res.ok, data: json };
           });
+        });
+      }
+
+      function uploadFirmware(file) {
+        return new Promise(function(resolve, reject) {
+          const form = new FormData();
+          form.append('firmware', file, file.name);
+
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/fw/upload');
+
+          xhr.upload.onprogress = function(event) {
+            if (event.lengthComputable) {
+              const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+              fwUploadStatus.textContent = 'Uploading... ' + percent + '%';
+              fwUploadStatus.className = '';
+            }
+          };
+
+          xhr.onload = function() {
+            let body = {};
+            try {
+              body = JSON.parse(xhr.responseText || '{}');
+            } catch (e) {
+              body = {};
+            }
+
+            if (xhr.status >= 200 && xhr.status < 300 && body.ok) {
+              resolve(body);
+            } else {
+              const message = body.message || ('Upload failed (HTTP ' + xhr.status + ')');
+              reject(new Error(message));
+            }
+          };
+
+          xhr.onerror = function() {
+            reject(new Error('A communication error occurred.'));
+          };
+
+          xhr.send(form);
         });
       }
 
@@ -518,6 +569,39 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
           })
           .finally(function() {
             saveTxPowerBtn.disabled = false;
+          });
+      });
+
+      uploadFwBtn.addEventListener('click', function() {
+        const file = fwFileInput.files && fwFileInput.files[0];
+        if (!file) {
+          fwUploadStatus.textContent = 'Select a .bin file first.';
+          fwUploadStatus.className = 'warn';
+          return;
+        }
+
+        if (!/\.bin$/i.test(file.name)) {
+          fwUploadStatus.textContent = 'Firmware file must end with .bin';
+          fwUploadStatus.className = 'warn';
+          return;
+        }
+
+        uploadFwBtn.disabled = true;
+        fwFileInput.disabled = true;
+        fwUploadStatus.textContent = 'Preparing upload...';
+        fwUploadStatus.className = '';
+
+        uploadFirmware(file)
+          .then(function(result) {
+            fwUploadStatus.textContent = result.message || 'Upload completed. Rebooting...';
+            fwUploadStatus.className = 'ok';
+            startRestartCountdown(fwUploadStatus, 12000);
+          })
+          .catch(function(error) {
+            fwUploadStatus.textContent = error.message || 'Firmware upload failed.';
+            fwUploadStatus.className = 'warn';
+            uploadFwBtn.disabled = false;
+            fwFileInput.disabled = false;
           });
       });
 

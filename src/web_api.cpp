@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
+#include <Updater.h>
 
 #include "ps_control.h"
 #include "web_assets.h"
@@ -14,6 +15,45 @@ ESP8266WebServer* gServer = nullptr;
 PersistentConfig* gConfig = nullptr;
 bool* gApMode = nullptr;
 LogFn gLog = nullptr;
+bool gFwUploadOk = false;
+bool gFwUploadHasError = false;
+
+String fwUpdateErrorText(uint8_t error) {
+  switch (error) {
+    case UPDATE_ERROR_OK:
+      return "No error";
+    case UPDATE_ERROR_WRITE:
+      return "Flash write failed";
+    case UPDATE_ERROR_ERASE:
+      return "Flash erase failed";
+    case UPDATE_ERROR_READ:
+      return "Flash read failed";
+    case UPDATE_ERROR_SPACE:
+      return "Not enough space";
+    case UPDATE_ERROR_SIZE:
+      return "Firmware size invalid";
+    case UPDATE_ERROR_STREAM:
+      return "Upload stream error";
+    case UPDATE_ERROR_MD5:
+      return "MD5 mismatch";
+    case UPDATE_ERROR_MAGIC_BYTE:
+      return "Firmware header invalid";
+    case UPDATE_ERROR_FLASH_CONFIG:
+      return "Flash config mismatch";
+    case UPDATE_ERROR_NEW_FLASH_CONFIG:
+      return "New flash config invalid";
+    case UPDATE_ERROR_BOOTSTRAP:
+      return "Bootstrapping failed";
+    case UPDATE_ERROR_SIGN:
+      return "Signature verification failed";
+    case UPDATE_ERROR_NO_DATA:
+      return "No update data";
+    case UPDATE_ERROR_OOM:
+      return "Out of memory";
+    default:
+      return "Unknown error";
+  }
+}
 
 void logLine(const String& msg) {
   if (gLog != nullptr) {
@@ -194,6 +234,62 @@ void handleWifiConfig() {
   ESP.restart();
 }
 
+void handleFirmwareUpload() {
+  if (!gFwUploadOk || gFwUploadHasError) {
+    String body = "{\"ok\":false,\"message\":\"Upload failed: ";
+    body += fwUpdateErrorText(Update.getError());
+    body += "\"}";
+    gServer->send(500, "application/json", body);
+    return;
+  }
+
+  gServer->send(200, "application/json", "{\"ok\":true,\"message\":\"Firmware uploaded. Rebooting...\"}");
+  logLine("Firmware upload completed. Rebooting...");
+  delay(300);
+  ESP.restart();
+}
+
+void onFirmwareUpload() {
+  HTTPUpload& upload = gServer->upload();
+
+  if (upload.status == UPLOAD_FILE_START) {
+    gFwUploadOk = false;
+    gFwUploadHasError = false;
+    uint32_t maxSketchSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
+    if (!Update.begin(maxSketchSpace)) {
+      gFwUploadHasError = true;
+      logLine("Firmware upload begin failed: " + fwUpdateErrorText(Update.getError()));
+      return;
+    }
+    logLine("Firmware upload started: " + upload.filename);
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (gFwUploadHasError) {
+      return;
+    }
+
+    size_t written = Update.write(upload.buf, upload.currentSize);
+    if (written != upload.currentSize) {
+      gFwUploadHasError = true;
+      logLine("Firmware upload write failed: " + fwUpdateErrorText(Update.getError()));
+    }
+  } else if (upload.status == UPLOAD_FILE_END) {
+    if (gFwUploadHasError) {
+      return;
+    }
+
+    if (Update.end(true)) {
+      gFwUploadOk = true;
+      logLine("Firmware upload final size: " + String(upload.totalSize) + " bytes");
+    } else {
+      gFwUploadHasError = true;
+      logLine("Firmware upload finalize failed: " + fwUpdateErrorText(Update.getError()));
+    }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    gFwUploadHasError = true;
+    logLine("Firmware upload aborted");
+  }
+}
+
 void handleNotFound() {
   gServer->send(404, "text/plain", "404 Not Found");
 }
@@ -214,6 +310,7 @@ void begin(const Context& context) {
   gServer->on("/api/ps/config", HTTP_POST, handlePsConfig);
   gServer->on("/api/wol", HTTP_POST, handleWolConfig);
   gServer->on("/api/ota", HTTP_POST, handleOtaConfig);
+  gServer->on("/api/fw/upload", HTTP_POST, handleFirmwareUpload, onFirmwareUpload);
   gServer->onNotFound(handleNotFound);
 }
 

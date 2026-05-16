@@ -8,6 +8,7 @@
 #include "config_store.h"
 #include "ps_control.h"
 #include "web_api.h"
+#include "wifi.h"
 #include "wol_service.h"
 
 // Default Wi-Fi credentials (used when no saved config exists).
@@ -38,38 +39,6 @@ bool otaRuntimeEnabled = false;
 
 void logLine(const String& message) {
   webSocket.broadcastTXT(message.c_str());
-}
-
-bool connectSta(const String& ssid, const String& password) {
-  apMode = false;
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleepMode(WIFI_MODEM_SLEEP);
-  WiFi.setOutputPower(static_cast<float>(config.wifiTxPower));
-  WiFi.begin(ssid.c_str(), password.c_str());
-  logLine("Connecting to Wi-Fi...");
-
-  uint8_t retry = 0;
-  while (WiFi.status() != WL_CONNECTED && retry < 60) {
-    delay(500);
-    retry++;
-  }
-
-  return WiFi.status() == WL_CONNECTED;
-}
-
-void startApFallback() {
-  logLine("Wi-Fi connection failed. Starting AP mode...");
-  WiFi.disconnect();
-  WiFi.mode(WIFI_AP);
-
-  if (!WiFi.softAP(AP_SSID, AP_PASSWORD)) {
-    logLine("SoftAP start failed.");
-    return;
-  }
-
-  apMode = true;
-  logLine("AP started. SSID: " + String(AP_SSID));
-  logLine("AP IP: " + WiFi.softAPIP().toString());
 }
 
 void onWebSocketEvent(uint8_t clientNum, WStype_t type, uint8_t* payload, size_t length) {
@@ -144,10 +113,11 @@ void setup() {
   otaRuntimeEnabled = config.otaEnabled;
 
   PsControl::begin(PS_CTRL_PIN, PS_ACTIVE_LEVEL, PS_STATE_PIN, PS_STATE_ON_LEVEL, logLine);
+  WifiRuntime::begin({AP_SSID, AP_PASSWORD, &apMode, &config, logLine, startMdns});
 
-  bool connected = connectSta(config.wifiSsid, config.wifiPassword);
+  bool connected = WifiRuntime::connectSta();
   if (!connected) {
-    startApFallback();
+    WifiRuntime::startApFallback();
   } else {
     logLine("Connected. IP: " + WiFi.localIP().toString());
   }
@@ -176,6 +146,7 @@ void setup() {
 }
 
 void loop() {
+  WifiRuntime::handle();
   server.handleClient();
   webSocket.loop();
   WolService::loop();
