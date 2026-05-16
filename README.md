@@ -5,7 +5,7 @@ Wake-on-Lan (WoL) module using cheap ESP-01 microcontroller to control power of 
 ## Motivation
 
 This project is part of my custom BC-250 game console.
-The case is available in [Printables]("https://www.printables.com/model/1714988-amd-bc-250-industrial-style-case-v10-without-stock")
+The case is available in [Printables](https://www.printables.com/model/1714988-amd-bc-250-industrial-style-case-v10-without-stock)
 
 This project took a lot of trial and error to develop.
 If you’d like to support future improvements or buy me a coffee, I’d really appreciate it — but no pressure at all.
