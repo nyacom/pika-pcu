@@ -2,6 +2,16 @@
 
 Wake-on-Lan (WoL) module using cheap ESP-01 microcontroller to control power of AMD/ASRock BC-250 remotely. The module accepts specified WoL packets and controls the power of the computer by simulating a button press on the motherboard. Not specifically designed for ASRock BC-250, but it should work with any motherboard that has a power button header.
 
+## Motivation
+
+This project is part of my custom BC-250 game console.
+The case is available in [Printables]("https://www.printables.com/model/1714988-amd-bc-250-industrial-style-case-v10-without-stock")
+
+This project took a lot of trial and error to develop.
+If you’d like to support future improvements or buy me a coffee, I’d really appreciate it — but no pressure at all.
+
+I’m just happy people are enjoying hack a day!
+
 ## Features
 
 - Hooks up specified WoL packets to power on/off the computer
