@@ -20,6 +20,7 @@ constexpr int kAddrPsLong = kAddrPsShort + 2;
 constexpr int kAddrWolMac = kAddrPsLong + 2;
 constexpr int kAddrOtaEnabled = kAddrWolMac + 1 + kWolMacMaxLen;
 constexpr int kAddrWifiTxPower = kAddrOtaEnabled + 1;
+constexpr int kAddrPsControlMode = kAddrWifiTxPower + 1;
 
 String readStringFromEeprom(int addr, int maxLen) {
   int len = EEPROM.read(addr);
@@ -174,6 +175,7 @@ void load(
   config.deviceHostname = defaultHostname;
   config.psShortMs = kPsShortDefaultMs;
   config.psLongMs = kPsLongDefaultMs;
+  config.psControlMode = PS_MODE_MOMENTARY;
   config.wolTargetMac = defaultWolMac;
   config.otaEnabled = true;
   config.wifiTxPower = kWifiTxPowerDefault;
@@ -191,6 +193,7 @@ void load(
   String savedWolMac = readStringFromEeprom(kAddrWolMac, kWolMacMaxLen);
   uint8_t savedOtaEnabled = EEPROM.read(kAddrOtaEnabled);
   uint8_t savedWifiTxPower = EEPROM.read(kAddrWifiTxPower);
+  uint8_t savedPsControlMode = EEPROM.read(kAddrPsControlMode);
 
   if (savedSsid.length() > 0) {
     config.wifiSsid = savedSsid;
@@ -218,6 +221,10 @@ void load(
   if (savedWifiTxPower >= kWifiTxPowerMin && savedWifiTxPower <= kWifiTxPowerMax) {
     config.wifiTxPower = savedWifiTxPower;
   }
+
+  if (savedPsControlMode == PS_MODE_MOMENTARY || savedPsControlMode == PS_MODE_ATX_PS_ON) {
+    config.psControlMode = savedPsControlMode;
+  }
 }
 
 bool saveAll(const PersistentConfig& config) {
@@ -230,6 +237,7 @@ bool saveAll(const PersistentConfig& config) {
   writeStringToEeprom(kAddrWolMac, config.wolTargetMac, kWolMacMaxLen);
   EEPROM.write(kAddrOtaEnabled, config.otaEnabled ? 1 : 0);
   EEPROM.write(kAddrWifiTxPower, config.wifiTxPower);
+  EEPROM.write(kAddrPsControlMode, config.psControlMode);
   return EEPROM.commit();
 }
 
@@ -273,6 +281,14 @@ bool saveWifiTxPower(PersistentConfig& config, uint8_t txPower) {
     return false;
   }
   config.wifiTxPower = txPower;
+  return saveAll(config);
+}
+
+bool savePsControlMode(PersistentConfig& config, uint8_t mode) {
+  if (mode != PS_MODE_MOMENTARY && mode != PS_MODE_ATX_PS_ON) {
+    return false;
+  }
+  config.psControlMode = mode;
   return saveAll(config);
 }
 

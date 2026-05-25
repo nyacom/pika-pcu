@@ -2,7 +2,10 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
+#define ENABLE_WS_DEBUG 0
+#if ENABLE_WS_DEBUG
 #include <WebSocketsServer.h>
+#endif
 #include <ArduinoOTA.h>
 
 #include "config_store.h"
@@ -31,16 +34,23 @@ const uint8_t PS_STATE_ON_LEVEL = LOW;
 const uint16_t WOL_PORT = 9;
 
 ESP8266WebServer server(80);
+#if ENABLE_WS_DEBUG
 WebSocketsServer webSocket(81);
+#endif
 
 bool apMode = false;
 PersistentConfig config;
 bool otaRuntimeEnabled = false;
 
 void logLine(const String& message) {
+#if ENABLE_WS_DEBUG
   webSocket.broadcastTXT(message.c_str());
+#else
+  (void)message;
+#endif
 }
 
+#if ENABLE_WS_DEBUG
 void onWebSocketEvent(uint8_t clientNum, WStype_t type, uint8_t* payload, size_t length) {
   (void)payload;
   (void)length;
@@ -54,6 +64,7 @@ void onWebSocketEvent(uint8_t clientNum, WStype_t type, uint8_t* payload, size_t
     logLine("WS client disconnected #" + String(clientNum));
   }
 }
+#endif
 
 void setupOta() {
   ArduinoOTA.setHostname(config.deviceHostname.c_str());
@@ -112,7 +123,7 @@ void setup() {
   ConfigStore::load(config, WIFI_SSID, WIFI_PASSWORD, OTA_HOSTNAME, defaultWolMac);
   otaRuntimeEnabled = config.otaEnabled;
 
-  PsControl::begin(PS_CTRL_PIN, PS_ACTIVE_LEVEL, PS_STATE_PIN, PS_STATE_ON_LEVEL, logLine);
+  PsControl::begin(PS_CTRL_PIN, PS_ACTIVE_LEVEL, PS_STATE_PIN, PS_STATE_ON_LEVEL, config.psControlMode, config.psLongMs, logLine);
   WifiRuntime::begin({AP_SSID, AP_PASSWORD, &apMode, &config, logLine, startMdns});
 
   bool connected = WifiRuntime::connectSta();
@@ -122,9 +133,11 @@ void setup() {
     logLine("Connected. IP: " + WiFi.localIP().toString());
   }
 
+#if ENABLE_WS_DEBUG
   webSocket.begin();
   webSocket.onEvent(onWebSocketEvent);
   logLine("WebSocket server started on ws://<ip>:81");
+#endif
 
   if (!WolService::begin(WOL_PORT, config.wolTargetMac, config.psShortMs, logLine, PsControl::startPulse)) {
     if (ConfigStore::normalizeMacAddress(defaultWolMac, config.wolTargetMac) &&
@@ -148,7 +161,9 @@ void setup() {
 void loop() {
   WifiRuntime::handle();
   server.handleClient();
+#if ENABLE_WS_DEBUG
   webSocket.loop();
+#endif
   WolService::loop();
   PsControl::loop();
   MDNS.update();

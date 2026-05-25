@@ -29,7 +29,6 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
     code { background: #f3f3f3; padding: 0.15rem 0.35rem; border-radius: 6px; }
-    #status { margin-top: 0.75rem; }
     #wifiSaveStatus { margin-top: 0.6rem; min-height: 1.2rem; }
     .field { margin-top: 0.6rem; }
     .field label { display: block; font-size: 0.9rem; margin-bottom: 0.25rem; }
@@ -62,20 +61,6 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
     }
     .ok { color: #117a2a; font-weight: 700; }
     .warn { color: #a85200; font-weight: 700; }
-    #log {
-      margin-top: 0.75rem;
-      background: #111;
-      color: #e8e8e8;
-      border-radius: 10px;
-      padding: 0.75rem;
-      height: 220px;
-      overflow: auto;
-      font-family: monospace;
-      font-size: 0.9rem;
-      line-height: 1.35;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
   </style>
 </head>
 <body>
@@ -87,11 +72,11 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
     <div class='tabs'>
       <button class='tab-btn active' data-tab='power'>Power</button>
       <button class='tab-btn' data-tab='settings'>Settings</button>
-      <button class='tab-btn' data-tab='logs'>Logs</button>
     </div>
 
     <section id='tab-power' class='tab-panel active'>
       <p>Current PS state: <span id='psStateEmoji'>{{PS_STATE_EMOJI}}</span> <strong id='psStateLabel'>{{PS_STATE_LABEL}}</strong></p>
+      <p>Control mode: <strong id='psModeLabel'>{{PS_MODE_TEXT}}</strong></p>
       <div class='field'>
         <button id='shortClickBtn' class='save-btn' type='button'>Short press (Power ON)</button>
         <button id='longClickBtn' class='save-btn' type='button'>Long press (Force OFF)</button>
@@ -103,9 +88,18 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
       <h3>Power Control</h3>
 
       <div class='field'>
+        <label for='psMode'>PS control mode</label>
+        <select id='psMode' name='psMode'>
+          <option value='momentary'>Momentary switch (short/long pulse)</option>
+          <option value='atx_ps_on'>ATX PS_ON (latched ON/OFF)</option>
+        </select>
+      </div>
+     <button id='savePsModeBtn' class='save-btn' type='button'>Save mode</button>
+      <div class='field'>
         <label for='shortMs'>Short press duration (ms)</label>
         <input id='shortMs' name='shortMs' type='number' min='50' max='2000' value='{{PS_SHORT_MS}}'>
       </div>
+      <p id='psModeStatus'></p>
       <div class='field'>
         <label for='longMs'>Long press duration (ms)</label>
         <input id='longMs' name='longMs' type='number' min='500' max='10000' value='{{PS_LONG_MS}}'>
@@ -175,11 +169,6 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
       <p id='fwUploadStatus'></p>
 
     </section>
-
-    <section id='tab-logs' class='tab-panel'>
-      <p id='status'>WebSocket: <span class='warn'>connecting...</span></p>
-      <div id='log'>[boot] waiting for websocket logs...</div>
-    </section>
   </div>
 
   <script>
@@ -188,19 +177,20 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
       const panels = {
         power: document.getElementById('tab-power'),
         settings: document.getElementById('tab-settings'),
-        logs: document.getElementById('tab-logs'),
       };
-      const statusSpan = document.querySelector('#status span');
-      const logEl = document.getElementById('log');
       const saveButton = document.getElementById('saveWifiBtn');
       const saveStatus = document.getElementById('wifiSaveStatus');
       const shortClickBtn = document.getElementById('shortClickBtn');
       const longClickBtn = document.getElementById('longClickBtn');
       const psActionStatus = document.getElementById('psActionStatus');
+      const psModeLabelEl = document.getElementById('psModeLabel');
       const psStateEmojiEl = document.getElementById('psStateEmoji');
       const psStateLabelEl = document.getElementById('psStateLabel');
       const shortMsInput = document.getElementById('shortMs');
       const longMsInput = document.getElementById('longMs');
+      const psModeSelect = document.getElementById('psMode');
+      const savePsModeBtn = document.getElementById('savePsModeBtn');
+      const psModeStatus = document.getElementById('psModeStatus');
       const savePsConfigBtn = document.getElementById('savePsConfigBtn');
       const psConfigStatus = document.getElementById('psConfigStatus');
       const ssidInput = document.getElementById('ssid');
@@ -218,13 +208,28 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
       const fwFileInput = document.getElementById('fwFile');
       const uploadFwBtn = document.getElementById('uploadFwBtn');
       const fwUploadStatus = document.getElementById('fwUploadStatus');
-      let ws;
-      let retryTimer;
 
       hostnameInput.value = '{{HOSTNAME}}';
       wolMacInput.value = '{{WOL_MAC}}';
       otaEnabledSelect.value = '{{OTA_ENABLED}}';
       wifiTxPowerSelect.value = '{{WIFI_TX_POWER}}';
+      psModeSelect.value = '{{PS_MODE}}';
+
+      function psModeText(mode) {
+        return mode === 'atx_ps_on' ? 'ATX PS_ON (latched)' : 'Momentary switch';
+      }
+
+      function updatePsActionUi() {
+        const mode = psModeSelect.value;
+        if (mode === 'atx_ps_on') {
+          shortClickBtn.textContent = 'Power ON (Latch)';
+          longClickBtn.textContent = 'Power OFF (Latch)';
+        } else {
+          shortClickBtn.textContent = 'Short press (Power ON)';
+          longClickBtn.textContent = 'Long press (Force OFF)';
+        }
+        psModeLabelEl.textContent = psModeText(mode);
+      }
 
       function switchTab(name) {
         tabButtons.forEach(function(btn) {
@@ -241,42 +246,6 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
           switchTab(btn.getAttribute('data-tab'));
         });
       });
-
-      function appendLog(line) {
-        const timestamp = new Date().toLocaleTimeString();
-        logEl.textContent += "\n[" + timestamp + "] " + line;
-        logEl.scrollTop = logEl.scrollHeight;
-      }
-
-      function setStatus(connected) {
-        statusSpan.textContent = connected ? 'connected' : 'disconnected';
-        statusSpan.className = connected ? 'ok' : 'warn';
-      }
-
-      function connect() {
-        const url = 'ws://' + window.location.hostname + ':81/';
-        ws = new WebSocket(url);
-
-        ws.onopen = function() {
-          setStatus(true);
-          appendLog('websocket connected');
-        };
-
-        ws.onmessage = function(event) {
-          appendLog(event.data);
-        };
-
-        ws.onclose = function() {
-          setStatus(false);
-          appendLog('websocket closed; retry in 2s');
-          clearTimeout(retryTimer);
-          retryTimer = setTimeout(connect, 2000);
-        };
-
-        ws.onerror = function() {
-          appendLog('websocket error');
-        };
-      }
 
       function refreshPsState() {
         fetch('/api/ps/status')
@@ -443,6 +412,39 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
           });
       });
 
+      psModeSelect.addEventListener('change', function() {
+        updatePsActionUi();
+      });
+
+      savePsModeBtn.addEventListener('click', function() {
+        savePsModeBtn.disabled = true;
+        psModeStatus.textContent = 'Saving...';
+        psModeStatus.className = '';
+
+        postForm('/api/ps/mode', { mode: psModeSelect.value })
+          .then(function(result) {
+            if (result.ok && result.data.ok) {
+              psModeStatus.textContent = 'PS mode saved.';
+              psModeStatus.className = 'ok';
+              if (result.data.mode) {
+                psModeSelect.value = result.data.mode;
+              }
+              psModeLabelEl.textContent = result.data.mode_text || psModeText(psModeSelect.value);
+              updatePsActionUi();
+            } else {
+              psModeStatus.textContent = result.data.message || 'Failed to save PS mode.';
+              psModeStatus.className = 'warn';
+            }
+          })
+          .catch(function() {
+            psModeStatus.textContent = 'A communication error occurred.';
+            psModeStatus.className = 'warn';
+          })
+          .finally(function() {
+            savePsModeBtn.disabled = false;
+          });
+      });
+
       saveButton.addEventListener('click', function() {
         const ssid = ssidInput.value.trim();
         const password = passwordInput.value;
@@ -605,7 +607,7 @@ const char INDEX_HTML_TEMPLATE[] PROGMEM = R"HTML(
           });
       });
 
-      connect();
+      updatePsActionUi();
       refreshPsState();
       setInterval(refreshPsState, 2000);
     })();

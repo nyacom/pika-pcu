@@ -70,6 +70,8 @@ void handleRoot() {
   html.replace("{{HOSTNAME}}", gConfig->deviceHostname);
   html.replace("{{PS_SHORT_MS}}", String(gConfig->psShortMs));
   html.replace("{{PS_LONG_MS}}", String(gConfig->psLongMs));
+  html.replace("{{PS_MODE}}", PsControl::modeKey());
+  html.replace("{{PS_MODE_TEXT}}", PsControl::modeText());
   html.replace("{{WOL_MAC}}", gConfig->wolTargetMac);
   html.replace("{{OTA_ENABLED}}", gConfig->otaEnabled ? "1" : "0");
   html.replace("{{OTA_ENABLED_TEXT}}", gConfig->otaEnabled ? "ON" : "OFF");
@@ -147,7 +149,11 @@ void handlePsTrigger() {
     return;
   }
 
-  gServer->send(200, "application/json", "{\"ok\":true,\"message\":\"PS pulse started\"}");
+  if (PsControl::mode() == PS_MODE_ATX_PS_ON) {
+    gServer->send(200, "application/json", "{\"ok\":true,\"message\":\"PS latch updated\"}");
+  } else {
+    gServer->send(200, "application/json", "{\"ok\":true,\"message\":\"PS pulse started\"}");
+  }
 }
 
 void handlePsConfig() {
@@ -171,9 +177,41 @@ void handlePsConfig() {
     return;
   }
 
+  PsControl::setAtxLongPressMs(gConfig->psLongMs);
   WolService::setShortPulseMs(gConfig->psShortMs);
   logLine("PS config updated: short=" + String(gConfig->psShortMs) + "ms long=" + String(gConfig->psLongMs) + "ms");
   gServer->send(200, "application/json", "{\"ok\":true,\"message\":\"PS config saved\"}");
+}
+
+void handlePsMode() {
+  String modeArg = gServer->arg("mode");
+  modeArg.trim();
+  modeArg.toLowerCase();
+
+  uint8_t mode;
+  if (modeArg == "momentary" || modeArg == "0") {
+    mode = PS_MODE_MOMENTARY;
+  } else if (modeArg == "atx_ps_on" || modeArg == "atx" || modeArg == "1") {
+    mode = PS_MODE_ATX_PS_ON;
+  } else {
+    gServer->send(400, "application/json", "{\"ok\":false,\"message\":\"mode must be momentary or atx_ps_on\"}");
+    return;
+  }
+
+  if (!ConfigStore::savePsControlMode(*gConfig, mode)) {
+    gServer->send(500, "application/json", "{\"ok\":false,\"message\":\"Failed to save PS mode\"}");
+    return;
+  }
+
+  PsControl::setMode(mode);
+
+  String body = "{\"ok\":true,\"message\":\"PS mode saved\",\"mode\":\"";
+  body += PsControl::modeKey();
+  body += "\",\"mode_text\":\"";
+  body += PsControl::modeText();
+  body += "\"}";
+
+  gServer->send(200, "application/json", body);
 }
 
 void handleWifiTxPower() {
@@ -308,6 +346,7 @@ void begin(const Context& context) {
   gServer->on("/api/ps/click", HTTP_POST, handlePsTrigger);
   gServer->on("/api/ps/status", HTTP_GET, handlePsStatus);
   gServer->on("/api/ps/config", HTTP_POST, handlePsConfig);
+  gServer->on("/api/ps/mode", HTTP_POST, handlePsMode);
   gServer->on("/api/wol", HTTP_POST, handleWolConfig);
   gServer->on("/api/ota", HTTP_POST, handleOtaConfig);
   gServer->on("/api/fw/upload", HTTP_POST, handleFirmwareUpload, onFirmwareUpload);
